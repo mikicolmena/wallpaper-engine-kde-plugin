@@ -96,11 +96,38 @@ Item {
         // (and interceptor) for a wallpaper nobody can name.
         if (workshopId) profiles.interceptorFor(workshopId).setWallpaperBaseDir(baseDir);
 
-        // Read HTML and inject History API patch before Angular/etc scripts
+        // loadHtml() percent-encodes the document into a data URL, which
+        // Chromium limits to 2 MiB. Check the encoded size before calling it;
+        // otherwise load the original file URL to avoid a failed wallpaper.
+        var maxLoadHtmlEncodedLength = 2 * 1024 * 1024 - 1024;
         var html = webItem.patchedHtml(filePath);
         if (html && html.length > 0) {
-            console.log("[WEK] loadHtml baseUrl=" + baseUrl + " htmlLen=" + html.length);
-            web.loadHtml(html, baseUrl);
+            var encodedHtmlLength = 0;
+            try {
+                var encodedHtml = encodeURIComponent(html);
+                encodedHtmlLength = encodedHtml.length;
+                // QUrl also percent-encodes these characters; encodeURIComponent
+                // leaves them unescaped.
+                for (var i = 0; i < html.length; i++) {
+                    if ("!'()*".indexOf(html.charAt(i)) !== -1)
+                        encodedHtmlLength += 2;
+                }
+                encodedHtml = "";
+            } catch (e) {
+                // Invalid Unicode cannot be safely sized for loadHtml().
+                encodedHtmlLength = maxLoadHtmlEncodedLength + 1;
+            }
+
+            if (encodedHtmlLength <= maxLoadHtmlEncodedLength) {
+                console.log("[WEK] loadHtml baseUrl=" + baseUrl + " htmlLen=" + html.length
+                    + " encodedLen=" + encodedHtmlLength);
+                web.loadHtml(html, baseUrl);
+            } else {
+                console.warn("[WEK] encoded HTML exceeds loadHtml limit; loading file URL directly"
+                    + " without the injected History API patch (encodedLen="
+                    + encodedHtmlLength + ")");
+                web.url = webItem.source;
+            }
         } else {
             // Fallback: load URL directly (non-HTML wallpapers, read errors)
             console.log("[WEK] fallback direct url=" + fileUrl);
